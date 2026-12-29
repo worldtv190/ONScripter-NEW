@@ -266,6 +266,9 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 
 	// pass 'em in
 	std::string cname{decodeUTF16String(commandName)};
+	// Persian shaping keeps the base text in the same run and drops the annotation.
+	if (script_language == ScriptLanguage::Persian && (cname == "h" || cname == "ruby"))
+		return true;
 	std::string cparam{decodeUTF16String(param)};
 	bool wantsLinebreak = executeInlineTextCommand(cname, cparam, info);
 	io |= info.style().inlineOverrides;

@@ -50,4 +50,12 @@ g++ -std=c++23 Tools/nscmake/nscmake.cpp -o /c/dev/handoff/nscmake.exe -lz
 DerivedData/MinGW-x86_64/onscripter-new.exe --root C:/dev/persian_smoke --save C:/dev/persian_smoke/saves --use-logfile
 ```
 
-The PoC wraps using spaces and HarfBuzz clusters. Full Unicode line breaking and broader fallback font coverage are follow-up work. Persian ruby annotations and parallel text runs are outside the current PoC. No real game install was used.
+The PoC wraps using spaces and HarfBuzz clusters. Full Unicode line breaking, broader fallback font coverage, and parallel text runs are follow-up work. No real game install was used.
+
+## Phase 5 hardening
+
+- In Persian mode, FriBidi resolves each paragraph from its first strong directional character and uses RTL when none is present. Wrapped lines retain the paragraph's direction. The shaping tests cover Persian, English, both mixed directions, and digit-only and neutral text. The smoke game displayed `Hello.` in LTR order.
+- Persian ruby tags (`{h:...}` and `{ruby:...}`) drop the annotation and keep the base text in the shaping input. The `بب` control and `ب{h:ignored annotation:ب}` both rendered as joined letters and reached their inline wait callbacks. Their rendered bounds matched after accounting for line height, and the cursor x coordinate was 709 on both lines (y was 115 and 185).
+- The Persian wait cursor anchor sits 3 px beyond the last logical cluster's advance and ink edge. The isolated `ب` had visible ink at x=725–750 and y=384–401. A centered 4 × 23 px marker rectangle intersected one ink pixel at the old anchor `(724, 395)` and none at the new anchor `(721, 395)`. In the LTR `Hello.` probe, the period's visible ink was x=741–745 and y=251–254, with the anchor to its right at `(755, 255)`.
+- Isolated `language english` and `language japanese` GUI probes displayed complete text and punctuation and logged that dialogue advanced. Scripts, screenshots and cursor measurements are under `C:\dev\persian_smoke`.
+- The UCRT64 release build with `--with-werror` succeeded and CTest passed all seven suites.

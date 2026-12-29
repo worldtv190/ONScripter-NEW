@@ -32,6 +32,16 @@ std::u32string visualCharacters(const RtlShaper::Line &line, std::u32string_view
 }
 
 void testBidi(hb_font_t *font) {
+	const std::u32string_view persian = U"\u067e\u06af.";
+	assert(visualCharacters(shape(font, persian).front(), persian) == U".\u06af\u067e");
+	const std::u32string_view english = U"Hello.";
+	assert(visualCharacters(shape(font, english).front(), english) == english);
+	const std::u32string_view englishLeading = U"ABC \u067e\u06af.";
+	assert(visualCharacters(shape(font, englishLeading).front(), englishLeading) == U"ABC \u06af\u067e.");
+	const std::u32string_view neutral = U"123!?";
+	assert(visualCharacters(shape(font, neutral).front(), neutral) == U"?!123");
+	assert(visualCharacters(shape(font, U"123").front(), U"123") == U"123");
+
 	const std::u32string_view mixed = U"\u067e ABC 1.11 \u06af";
 	assert(visualCharacters(shape(font, mixed).front(), mixed) == U"\u06af ABC 1.11 \u067e");
 	const std::u32string_view numbers = U"\u067e \u06f1\u06f2\u06f3 \u06af";

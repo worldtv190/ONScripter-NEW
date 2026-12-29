@@ -34,9 +34,15 @@ RtlShaper::RtlShaper(std::span<const Character> text)
 	std::vector<FriBidiBracketType> brackets(text.size());
 	fribidi_get_bidi_types(codepoints.data(), length, types.data());
 	fribidi_get_bracket_types(codepoints.data(), length, types.data(), brackets.data());
-	FriBidiParType base = FRIBIDI_PAR_RTL;
-	if (!fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), length, &base, levels.data()))
+	baseDirection = FRIBIDI_PAR_ON;
+	if (!fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), length, &baseDirection, levels.data()))
 		throw std::runtime_error("Unable to resolve Persian paragraph BiDi levels");
+	// FriBidi leaves ON unchanged if P2/P3 found no strong character outside isolates.
+	if (baseDirection == FRIBIDI_PAR_ON) {
+		baseDirection = FRIBIDI_PAR_RTL;
+		if (!fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), length, &baseDirection, levels.data()))
+			throw std::runtime_error("Unable to resolve fallback Persian paragraph BiDi levels");
+	}
 
 	// Resolve Common and Inherited characters within each directional span.
 	for (size_t begin = 0; begin < text.size();) {
@@ -107,7 +113,7 @@ RtlShaper::Line RtlShaper::makeLine(size_t begin, size_t end) const {
 	std::iota(map.begin(), map.end(), 0);
 	if (!fribidi_reorder_line(FRIBIDI_FLAGS_DEFAULT & ~FRIBIDI_FLAG_REORDER_NSM, types.data(),
 	                          static_cast<FriBidiStrIndex>(end - begin), static_cast<FriBidiStrIndex>(begin),
-	                          FRIBIDI_PAR_RTL, lineLevels.data(), nullptr, map.data()))
+	                          baseDirection, lineLevels.data(), nullptr, map.data()))
 		throw std::runtime_error("Unable to reorder Persian line");
 
 	std::vector<size_t> visualRank(end - begin);

@@ -1032,8 +1032,9 @@ void DialogueController::layoutPersianText(TextRenderingState &state) {
 					rendered.shapedCluster = glyph.cluster;
 					rendered.shapedX = inkX;
 					rendered.shapedY = glyph.yOffset;
-					// Use the outer edge of the whole last logical cluster.
-					const float edge = glyph.rtl ? positioned.x : positioned.x + glyph.advance;
+					// Keep the cursor outside both the last cluster's pen and its ink overhang.
+					const float edge = glyph.rtl ? std::min(positioned.x, inkX + metrics->minx)
+					                             : std::max(positioned.x + glyph.advance, inkX + metrics->maxx);
 					if (end == first || glyphs[end - 1].glyph->cluster != glyph.cluster)
 						cursor = edge;
 					else
@@ -1047,7 +1048,9 @@ void DialogueController::layoutPersianText(TextRenderingState &state) {
 				piece.baseline = above;
 				piece.position = {origin + left * resize, std::floor(piece.getPreFontInfo().y() - piece.baseline),
 				                  (right - left) * resize + piece.borderPadding * 2, above + below + piece.borderPadding * 2};
-				piece.rtlCursorX = origin + cursor * resize;
+				constexpr float waitCursorGap = 3.0f;
+				const float cursorGap = empty ? 0 : (glyphs[end - 1].glyph->rtl ? -waitCursorGap : waitCursorGap);
+				piece.rtlCursorX = origin + cursor * resize + cursorGap;
 				line.maxAscender = std::max(line.maxAscender, vertical.maxAscend);
 				line.maxDescender = std::max(line.maxDescender, vertical.maxDescend);
 				if (empty)

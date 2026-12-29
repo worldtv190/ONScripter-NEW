@@ -48,4 +48,5 @@ private:
 	std::vector<FriBidiCharType> types;
 	std::vector<FriBidiLevel> levels;
 	std::vector<hb_script_t> scripts;
+	FriBidiParType baseDirection{FRIBIDI_PAR_RTL};
 };
