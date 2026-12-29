@@ -244,6 +244,7 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 	std::u16string commandName = string.substr(0, specialCharPos);
 	string.erase(0, specialCharPos);
 
+	const bool dropRuby = script_language == ScriptLanguage::Persian && (commandName == u"h" || commandName == u"ruby");
 	// read the parameter if any
 	std::u16string param;
 	if (specialChar != '}') {
@@ -256,6 +257,9 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 		if (endParamBeforeCloseBrace) {
 			param = string.substr(0, endParamCharPos);
 			string.erase(0, endParamCharPos + 1);
+		} else if (dropRuby && closeBracePos != std::u16string::npos && string[closeBracePos] == u'}') {
+			// An annotation without base text still closes its own style scope.
+			string.erase(0, closeBracePos);
 		}
 	}
 
@@ -265,6 +269,9 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 	}
 
 	// pass 'em in
+	// Persian shaping keeps the base text in the same run and drops the annotation.
+	if (dropRuby)
+		return true;
 	std::string cname{decodeUTF16String(commandName)};
 	std::string cparam{decodeUTF16String(param)};
 	bool wantsLinebreak = executeInlineTextCommand(cname, cparam, info);
@@ -334,14 +341,17 @@ bool ONScripter::executeInlineTextCommand(std::string &command, std::string &par
 		return false;
 	};
 
-	auto processRight = [](std::string & /* command */, std::string & /* param */, Fontinfo & /* info */) {
-		//FIXME: implement
+	auto processRight = [this](std::string & /* command */, std::string & /* param */, Fontinfo &info) {
+		if (script_language == ScriptLanguage::Persian)
+			info.changeStyle().inlineOverrides.is_centered.set(false);
 		return false;
 	};
 
 	auto processAlignment = [](std::string & /* command */, std::string &param, Fontinfo &info) {
 		if (param[0] == 'c')
 			info.changeStyle().inlineOverrides.is_centered.set(true);
+		else if (param[0] == 'r' && ons.script_language == ScriptLanguage::Persian)
+			info.changeStyle().inlineOverrides.is_centered.set(false);
 		//TODO: support others?
 		return false;
 	};
@@ -955,6 +965,13 @@ int ONScripter::getCharacterPreDisplayDelay(char16_t /*codepoint*/, int /*speed*
 int ONScripter::getCharacterPostDisplayDelay(char16_t codepoint, int speed) {
 	int base             = 20;
 	uint32_t codepoint_u = codepoint;
+	if (script_language == ScriptLanguage::Persian) {
+		switch (codepoint) {
+			case 0x060c: codepoint = ','; break;
+			case 0x061b: codepoint = ';'; break;
+			case 0x061f: codepoint = '?'; break;
+		}
+	}
 	if (codepoint == u'⅓')
 		base = 13; // special character indicating the delay for a terminating punctuation which will be followed by another
 	else if (codepoint == ',')

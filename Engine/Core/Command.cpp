@@ -2149,10 +2149,12 @@ int ONScripter::languageCommand() {
 		script_language = ScriptLanguage::Japanese;
 	} else if (equalstr(which, "english")) {
 		script_language = ScriptLanguage::English;
+	} else if (equalstr(which, "persian")) {
+		script_language = ScriptLanguage::Persian;
 	} else {
 		std::snprintf(script_h.errbuf, MAX_ERRBUF_LEN,
 		              "language: unknown language '%s'", which);
-		errorAndExit(script_h.errbuf, "valid options are 'japanese' and 'english'");
+		errorAndExit(script_h.errbuf, "valid options are 'japanese', 'english', and 'persian'");
 	}
 	return RET_CONTINUE;
 }

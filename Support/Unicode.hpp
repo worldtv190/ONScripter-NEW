@@ -12,6 +12,7 @@
 #include "External/Compatibility.hpp"
 
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 #include <cstdint>
@@ -28,6 +29,9 @@ inline uint32_t decodeUTF8(uint32_t *state, uint32_t *codep, uint8_t byte) {
 int decodeUTF8Symbol(const char *inBuf, uint32_t &codepoint);
 
 // UTF-8 decoding API
+
+// Decode the entire bounded range, including supplementary Unicode characters.
+void decodeUTF8Text(std::string_view input, std::u16string &outBuf);
 
 template <typename T>
 inline bool hasUnicode(const T *inBuf, size_t len) {

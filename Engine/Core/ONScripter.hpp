@@ -99,7 +99,8 @@ enum class Direction {
 
 enum class ScriptLanguage {
 	English,
-	Japanese
+	Japanese,
+	Persian
 };
 
 class ONScripter : public ScriptParser {

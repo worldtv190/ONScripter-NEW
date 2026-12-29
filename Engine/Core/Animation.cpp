@@ -682,6 +682,7 @@ void ONScripter::setupAnimationInfo(AnimationInfo *anim, Fontinfo *info) {
 		copyarr(f_info.buttonMultiplyColor, anim->color_list[0]);
 
 		TextRenderingState state;
+		state.alignPersianToTextWidth = true;
 		uint16_t w, h;
 		RenderRect clip{0, 0, 0, 0};
 		state.dstClip = &clip;

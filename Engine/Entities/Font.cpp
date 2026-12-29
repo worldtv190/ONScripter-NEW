@@ -72,9 +72,10 @@ GlyphParams Fontinfo::getGlyphParams() {
 }
 
 // Helper method since GlyphParams is used this way pretty often
-const GlyphValues *Fontinfo::renderUnicodeGlyph(uint32_t codepoint, bool measure) {
+const GlyphValues *Fontinfo::renderUnicodeGlyph(uint32_t codepoint, bool measure, bool isGlyphIndex) {
 	GlyphParams p = getGlyphParams();
 	p.unicode     = codepoint;
+	p.is_glyph_index = isGlyphIndex;
 	if (measure)
 		return ons.measureUnicodeGlyph(my_font(), &p);
 	return ons.renderUnicodeGlyph(my_font(), &p);
@@ -207,7 +208,7 @@ GlyphValues *Font::measureGlyph(GlyphParams *key) {
 	GlyphValues *rv = new GlyphValues;
 
 	// load the glyph for this font and unicode, and store the ft char index in Cache (output param) for later use
-	FT_GlyphSlot glyph = loadGlyph(key->unicode, rv->ftCharIndexCache);
+	FT_GlyphSlot glyph = loadGlyph(key->unicode, rv->ftCharIndexCache, key->is_glyph_index);
 
 	if (err) {
 		return rv;
@@ -246,7 +247,7 @@ GlyphValues *Font::renderGlyph(GlyphParams *key, SDL_Color fg, SDL_Color bg) {
 	GlyphValues *rv = new GlyphValues;
 
 	// load the glyph for this font and unicode, and store the ft char index in Cache (output param) for later use
-	FT_GlyphSlot glyph = loadGlyph(key->unicode, rv->ftCharIndexCache);
+	FT_GlyphSlot glyph = loadGlyph(key->unicode, rv->ftCharIndexCache, key->is_glyph_index);
 
 	if (err) {
 		//sendToLog(LogLevel::Warn, "loadGlyph unsuccessful in renderGlyph\n");

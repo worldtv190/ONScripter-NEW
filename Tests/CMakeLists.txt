@@ -6,6 +6,7 @@ include(CTest)
 
 option(ONS_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(ONS_BUILD_FUZZERS "Build the libFuzzer targets" OFF)
+option(ONS_REQUIRE_RTL_TESTS "Fail configuration if the Persian shaping tests are unavailable" OFF)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -75,6 +76,46 @@ add_ons_test(slre_tests
 	"${ONS_SOURCE_ROOT}/External/slre.c"
 )
 add_ons_test(variable_tests VariableTests.cpp)
+add_ons_test(unicode_tests
+	UnicodeTests.cpp
+	"${ONS_SOURCE_ROOT}/Support/Unicode.cpp"
+)
+
+set(ONS_RTL_TEST_FONT "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Vazirmatn-Regular.ttf" CACHE FILEPATH "Vazirmatn Regular fixture for Persian shaping tests")
+set(ONS_RTL_TEST_DEPS "" CACHE PATH "Prefix with HarfBuzz and FriBidi for Persian shaping tests")
+if(NOT ONS_RTL_TEST_FONT)
+	# Existing test builds may still have the old empty cache value.
+	set(ONS_RTL_TEST_FONT "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Vazirmatn-Regular.ttf")
+endif()
+if(NOT EXISTS "${ONS_RTL_TEST_FONT}")
+	message(FATAL_ERROR "Vazirmatn fixture not found: ${ONS_RTL_TEST_FONT}")
+endif()
+
+file(GLOB ons_dependency_prefixes "${ONS_SOURCE_ROOT}/DerivedData/*/Dependencies/onscrlib")
+find_path(ONS_HARFBUZZ_INCLUDE hb.h HINTS ${ONS_RTL_TEST_DEPS} ${ons_dependency_prefixes} PATH_SUFFIXES include/harfbuzz harfbuzz)
+find_path(ONS_FRIBIDI_INCLUDE fribidi.h HINTS ${ONS_RTL_TEST_DEPS} ${ons_dependency_prefixes} PATH_SUFFIXES include/fribidi fribidi)
+find_library(ONS_HARFBUZZ_LIBRARY harfbuzz HINTS ${ONS_RTL_TEST_DEPS} ${ons_dependency_prefixes} PATH_SUFFIXES lib)
+find_library(ONS_FRIBIDI_LIBRARY fribidi HINTS ${ONS_RTL_TEST_DEPS} ${ons_dependency_prefixes} PATH_SUFFIXES lib)
+if(ONS_HARFBUZZ_INCLUDE AND ONS_FRIBIDI_INCLUDE AND ONS_HARFBUZZ_LIBRARY AND ONS_FRIBIDI_LIBRARY)
+	add_executable(rtl_shaper_tests
+		RtlShaperTests.cpp
+		"${ONS_SOURCE_ROOT}/Engine/Components/RtlShaper.cpp"
+	)
+	target_include_directories(rtl_shaper_tests PRIVATE "${ONS_HARFBUZZ_INCLUDE}" "${ONS_FRIBIDI_INCLUDE}")
+	target_link_libraries(rtl_shaper_tests PRIVATE ons_test_options "${ONS_HARFBUZZ_LIBRARY}" "${ONS_FRIBIDI_LIBRARY}")
+	if(ONS_HARFBUZZ_LIBRARY MATCHES "/libharfbuzz\\.a$")
+		get_filename_component(ons_rtl_libdir "${ONS_HARFBUZZ_LIBRARY}" DIRECTORY)
+		find_library(ONS_RTL_FREETYPE freetype HINTS "${ons_rtl_libdir}" REQUIRED)
+		find_library(ONS_RTL_PNG NAMES png16 png HINTS "${ons_rtl_libdir}" REQUIRED)
+		find_library(ONS_RTL_ZLIB z HINTS "${ons_rtl_libdir}" REQUIRED)
+		target_link_libraries(rtl_shaper_tests PRIVATE "${ONS_RTL_FREETYPE}" "${ONS_RTL_PNG}" "${ONS_RTL_ZLIB}" "${ONS_HARFBUZZ_LIBRARY}")
+	endif()
+	add_test(NAME rtl_shaper_tests COMMAND rtl_shaper_tests "${ONS_RTL_TEST_FONT}")
+elseif(ONS_REQUIRE_RTL_TESTS OR ONS_RTL_TEST_DEPS)
+	message(FATAL_ERROR "HarfBuzz and FriBidi development files are required to build rtl_shaper_tests")
+else()
+	message(STATUS "Persian shaping tests require HarfBuzz and FriBidi")
+endif()
 
 if(ONS_BUILD_FUZZERS)
 	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")

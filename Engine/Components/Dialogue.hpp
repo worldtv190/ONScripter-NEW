@@ -29,6 +29,7 @@
 #include <sstream>
 #include <stack>
 #include <locale>
+#include <optional>
 #include <cstdlib>
 #include <array>
 
@@ -51,6 +52,9 @@ struct RenderBufferGlyph {
 	int fadeDuration{0};
 	int renderAlpha{255};
 	char16_t codepoint{0};
+	uint32_t shapedGlyphIndex{0};
+	size_t shapedCluster{0};
+	float shapedX{0}, shapedY{0};
 	bool renderableGlyph{false};
 	bool renderRubyHere{false};
 	bool applyNewFontinfoHere{false};
@@ -75,6 +79,7 @@ struct GlyphRenderCommand {
 // A piece is a partial or full line of text to be rendered (does not linebreak or wrap).
 struct DialoguePiece {
 	std::u16string text;
+	std::optional<float> rtlCursorX;
 
 	Fontinfo &getPostFontInfo() {
 		// Gets the fontInfo that applies at the end of the piece
@@ -163,6 +168,7 @@ struct DialogueRun {
 // between the | in our dataPart). It consists of usually just one DialogueRun, but may have more than one
 // in the case of simultaneously displayed lines. Each run is displayed concurrently.
 struct DialogueSegment {
+	std::u16string pendingPersianText;
 	std::deque<DialogueRun> runs{1}; // These will be rendered concurrently.
 	float2 cursorPosition{0, 0};     // the position of the cursor after rendering this segment
 	std::vector<RenderBufferGlyph *> timedGlyphs;
@@ -247,10 +253,12 @@ struct TextRenderingState {
 	RenderRect offset{0, 0, 0, 0};
 	float2 logicalSize{0, 0};
 	bool shiftSpriteDrawByBorderPadding{true};
+	bool alignPersianToTextWidth{false};
 	int tightlyFit{FIT_MODE::FIT_BOTH};
 	int segmentIndex{-1};
 	std::deque<DialogueSegment> segments;
 	std::deque<DialogueLine> lines;
+	std::optional<Fontinfo> persianFont;
 	std::deque<DialogueClickPart> clickParts;
 	std::vector<DialoguePiece *> getPieces(bool includeRuby = false) {
 		std::vector<DialoguePiece *> ret;
@@ -284,10 +292,12 @@ struct TextRenderingState {
 	void clear() {
 		segments.clear();
 		lines.clear();
+		persianFont.reset();
 		clickParts.clear();
 		dst                            = TextRenderingDst();
 		dstClip                        = nullptr;
 		shiftSpriteDrawByBorderPadding = true;
+		alignPersianToTextWidth        = false;
 		segmentIndex                   = -1;
 		bounds                         = RenderRect();
 		offset                         = RenderRect();
@@ -420,8 +430,8 @@ public:
 	void layoutName();
 	void layoutDialogue();
 	// for specialscrollable rendering
-	void renderToTarget(RenderTarget *dst, RenderRect *dstClip, char *buf, Fontinfo *f_info = nullptr, bool paddingShift = true, int tightlyFit = FIT_MODE::FIT_BOTH);
-	void renderToTarget(RenderTarget *dst, RenderRect *dstClip, std::u16string &text, Fontinfo *f_info = nullptr, bool paddingShift = true, int tightlyFit = FIT_MODE::FIT_BOTH);
+	void renderToTarget(RenderTarget *dst, RenderRect *dstClip, char *buf, Fontinfo *f_info = nullptr, bool paddingShift = true, int tightlyFit = FIT_MODE::FIT_BOTH, bool alignPersianToTextWidth = false);
+	void renderToTarget(RenderTarget *dst, RenderRect *dstClip, std::u16string &text, Fontinfo *f_info = nullptr, bool paddingShift = true, int tightlyFit = FIT_MODE::FIT_BOTH, bool alignPersianToTextWidth = false);
 	// for lsp drawing (returns image size and decoded text)
 	void prepareForRendering(const char *buf, Fontinfo &f_info, TextRenderingState &state, uint16_t &w, uint16_t &h);
 
@@ -456,6 +466,7 @@ private:
 	DialoguePiece layoutPiece(TextRenderingState &state, std::u16string &text, Fontinfo &fontInfo, std::deque<DialoguePiece> *rubyPieces);
 	void layoutRubyPiece(DialoguePiece &mainPiece, DialoguePiece &rubyPiece, size_t rubyStartPosition, float xFinish, bool measure = false);
 	void layoutLines(TextRenderingState &state);
+	void layoutPersianText(TextRenderingState &state);
 	void prepareRenderCommands(TextRenderingState &state);
 	void preparePieceRenderCommands(DialoguePiece &piece);
 	void renderPiece(TextRenderingState &state, DialoguePiece &piece);
