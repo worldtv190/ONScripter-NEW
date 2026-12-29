@@ -104,7 +104,7 @@ std::vector<RtlShaper::Glyph> RtlShaper::shape(size_t begin, size_t end) const {
 }
 
 RtlShaper::Line RtlShaper::makeLine(size_t begin, size_t end) const {
-	Line line{begin, end, shape(begin, end)};
+	Line line{begin, end, shape(begin, end), baseDirection == FRIBIDI_PAR_RTL};
 	if (begin == end)
 		return line;
 

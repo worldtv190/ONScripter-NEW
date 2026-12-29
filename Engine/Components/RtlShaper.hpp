@@ -34,6 +34,7 @@ public:
 	struct Line {
 		size_t begin, end;
 		std::vector<Glyph> glyphs; // Left-to-right visual order.
+		bool rtl; // Resolved paragraph direction, shared by all wrapped lines.
 	};
 
 	explicit RtlShaper(std::span<const Character> text);

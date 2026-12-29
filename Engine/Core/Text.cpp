@@ -244,6 +244,7 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 	std::u16string commandName = string.substr(0, specialCharPos);
 	string.erase(0, specialCharPos);
 
+	const bool dropRuby = script_language == ScriptLanguage::Persian && (commandName == u"h" || commandName == u"ruby");
 	// read the parameter if any
 	std::u16string param;
 	if (specialChar != '}') {
@@ -256,6 +257,9 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 		if (endParamBeforeCloseBrace) {
 			param = string.substr(0, endParamCharPos);
 			string.erase(0, endParamCharPos + 1);
+		} else if (dropRuby && closeBracePos != std::u16string::npos && string[closeBracePos] == u'}') {
+			// An annotation without base text still closes its own style scope.
+			string.erase(0, closeBracePos);
 		}
 	}
 
@@ -265,10 +269,10 @@ bool ONScripter::processInlineCommand(std::u16string &string, Fontinfo &info, Fo
 	}
 
 	// pass 'em in
-	std::string cname{decodeUTF16String(commandName)};
 	// Persian shaping keeps the base text in the same run and drops the annotation.
-	if (script_language == ScriptLanguage::Persian && (cname == "h" || cname == "ruby"))
+	if (dropRuby)
 		return true;
+	std::string cname{decodeUTF16String(commandName)};
 	std::string cparam{decodeUTF16String(param)};
 	bool wantsLinebreak = executeInlineTextCommand(cname, cparam, info);
 	io |= info.style().inlineOverrides;

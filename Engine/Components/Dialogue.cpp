@@ -932,7 +932,7 @@ void DialogueController::layoutPersianText(TextRenderingState &state) {
 	struct CompactLine {
 		float width;
 		float wrapLimit;
-		bool centered;
+		float alignment;
 	};
 	std::vector<CompactLine> compactLines;
 	float widestLine = 0;
@@ -980,12 +980,29 @@ void DialogueController::layoutPersianText(TextRenderingState &state) {
 			const float resize = fitted && wrapLimit > 0 && width > wrapLimit ? wrapLimit / width : 1;
 			const float lineWidth = width * resize;
 			const float origin = state.persianFont->x();
+			const bool rightAligned = shapedLine.rtl || (overrides.is_centered.has() && !centered);
+			const float alignment = centered ? 0.5f : (rightAligned ? 1.0f : 0.0f);
 			if (state.alignPersianToTextWidth) {
-				compactLines.push_back({lineWidth, wrapLimit, centered});
+				compactLines.push_back({lineWidth, wrapLimit, alignment});
 				widestLine = std::max(widestLine, lineWidth);
 			} else if (wrapLimit > 0) {
-				line.position.x = (wrapLimit - lineWidth) * (centered ? 0.5f : 1.0f);
+				line.position.x = (wrapLimit - lineWidth) * alignment;
 			}
+
+			float lineLeft = 0;
+			float lineRight = width;
+			auto setCursor = [&](DialoguePiece &piece, float edge, float gap) {
+				float x = origin + edge * resize + gap;
+				if (wrapLimit > 0 && !state.alignPersianToTextWidth) {
+					// Clamp against the text area after accounting for line alignment.
+					x = std::clamp(x + line.position.x, origin, origin + wrapLimit) - line.position.x;
+				}
+				piece.rtlCursorX = x;
+			};
+			auto cursorGap = [resize](DialoguePiece &piece) {
+				// About a tenth of an em in rendered pixels.
+				return std::clamp(piece.getPostFontInfo().style().font_size * resize / 10.0f, 1.0f, 6.0f);
+			};
 
 			// A segment owns its glyphs for timing, even when their visual positions
 			// are interleaved with glyphs owned by the segments on either side.
@@ -1048,9 +1065,18 @@ void DialogueController::layoutPersianText(TextRenderingState &state) {
 				piece.baseline = above;
 				piece.position = {origin + left * resize, std::floor(piece.getPreFontInfo().y() - piece.baseline),
 				                  (right - left) * resize + piece.borderPadding * 2, above + below + piece.borderPadding * 2};
-				constexpr float waitCursorGap = 3.0f;
-				const float cursorGap = empty ? 0 : (glyphs[end - 1].glyph->rtl ? -waitCursorGap : waitCursorGap);
-				piece.rtlCursorX = origin + cursor * resize + cursorGap;
+				lineLeft = std::min(lineLeft, left);
+				lineRight = std::max(lineRight, right);
+				if (empty) {
+					setCursor(piece, cursor, 0);
+				} else if (end == glyphs.size()) {
+					// At the end of the line, clear its visual edge even if the last
+					// logical run has a different direction from the paragraph.
+					setCursor(piece, shapedLine.rtl ? lineLeft : lineRight,
+					          shapedLine.rtl ? -cursorGap(piece) : cursorGap(piece));
+				} else {
+					setCursor(piece, cursor, glyphs[end - 1].glyph->rtl ? -cursorGap(piece) : cursorGap(piece));
+				}
 				line.maxAscender = std::max(line.maxAscender, vertical.maxAscend);
 				line.maxDescender = std::max(line.maxDescender, vertical.maxDescend);
 				if (empty)
@@ -1110,9 +1136,9 @@ void DialogueController::layoutPersianText(TextRenderingState &state) {
 		layoutParagraph(*lastSegment);
 
 	for (size_t i = 0; i < compactLines.size(); ++i) {
-		const auto [width, wrapLimit, centered] = compactLines[i];
-		const float alignmentWidth = centered && wrapLimit > 0 ? wrapLimit : widestLine;
-		state.lines[i].position.x = (alignmentWidth - width) * (centered ? 0.5f : 1.0f);
+		const auto [width, wrapLimit, alignment] = compactLines[i];
+		const float alignmentWidth = alignment == 0.5f && wrapLimit > 0 ? wrapLimit : widestLine;
+		state.lines[i].position.x = (alignmentWidth - width) * alignment;
 	}
 }
 

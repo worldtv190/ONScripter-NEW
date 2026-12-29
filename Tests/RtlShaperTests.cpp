@@ -33,17 +33,29 @@ std::u32string visualCharacters(const RtlShaper::Line &line, std::u32string_view
 
 void testBidi(hb_font_t *font) {
 	const std::u32string_view persian = U"\u067e\u06af.";
-	assert(visualCharacters(shape(font, persian).front(), persian) == U".\u06af\u067e");
+	const auto persianLine = shape(font, persian).front();
+	assert(persianLine.rtl);
+	assert(visualCharacters(persianLine, persian) == U".\u06af\u067e");
 	const std::u32string_view english = U"Hello.";
-	assert(visualCharacters(shape(font, english).front(), english) == english);
+	const auto englishLine = shape(font, english).front();
+	assert(!englishLine.rtl);
+	assert(visualCharacters(englishLine, english) == english);
 	const std::u32string_view englishLeading = U"ABC \u067e\u06af.";
-	assert(visualCharacters(shape(font, englishLeading).front(), englishLeading) == U"ABC \u06af\u067e.");
+	const auto englishLeadingLine = shape(font, englishLeading).front();
+	assert(!englishLeadingLine.rtl);
+	assert(visualCharacters(englishLeadingLine, englishLeading) == U"ABC \u06af\u067e.");
 	const std::u32string_view neutral = U"123!?";
 	assert(visualCharacters(shape(font, neutral).front(), neutral) == U"?!123");
+	const std::u32string_view digitsAndEllipsis = U"123...";
+	assert(visualCharacters(shape(font, digitsAndEllipsis).front(), digitsAndEllipsis) == U"...123");
+	for (const std::u32string_view weak : {U"123", U"...", U"123..."})
+		assert(shape(font, weak).front().rtl);
 	assert(visualCharacters(shape(font, U"123").front(), U"123") == U"123");
 
 	const std::u32string_view mixed = U"\u067e ABC 1.11 \u06af";
-	assert(visualCharacters(shape(font, mixed).front(), mixed) == U"\u06af ABC 1.11 \u067e");
+	const auto mixedLine = shape(font, mixed).front();
+	assert(mixedLine.rtl);
+	assert(visualCharacters(mixedLine, mixed) == U"\u06af ABC 1.11 \u067e");
 	const std::u32string_view numbers = U"\u067e \u06f1\u06f2\u06f3 \u06af";
 	assert(visualCharacters(shape(font, numbers).front(), numbers) == U"\u06af \u06f1\u06f2\u06f3 \u067e");
 
@@ -86,11 +98,17 @@ void testWrapping(hb_font_t *font) {
 	assert(wrapped.size() == 2);
 	assert(wrapped[0].begin == 0 && wrapped[0].end == 4);
 	assert(wrapped[1].begin == 5 && wrapped[1].end == 9);
+	assert(wrapped[0].rtl && wrapped[1].rtl);
 	for (size_t i = 0; i < word.glyphs.size(); ++i) {
 		assert(wrapped[0].glyphs[i].index == word.glyphs[i].index);
 		assert(wrapped[1].glyphs[i].index == word.glyphs[i].index);
 	}
 	assert(shape(font, U"\u0633\u0644\u0627\u0645 \u0633\u0644\u0627\u0645", width, true).size() == 1);
+
+	const auto ltrWidth = lineWidth(shape(font, U"Hello.").front());
+	const auto mixedWrapped = shape(font, U"Hello. \u0633\u0644\u0627\u0645", ltrWidth);
+	assert(mixedWrapped.size() == 2);
+	assert(!mixedWrapped[0].rtl && !mixedWrapped[1].rtl);
 
 	const auto oneWordWidth = lineWidth(shape(font, U"WW").front());
 	const auto zeroWidthBreak = shape(font, U"i\u200bWW", oneWordWidth);
