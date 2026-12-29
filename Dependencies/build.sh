@@ -431,7 +431,7 @@ download_file() {
     for n in {1..5}; do
         local ret=0
         if [ $USE_CURL ]; then
-            curl -L "$url" -o "$dldir/$file" || ret=$?
+            curl -fL "$url" -o "$dldir/$file" || ret=$?
         else
             wget "$url" -O "$dldir/$file" || ret=$?
         fi
