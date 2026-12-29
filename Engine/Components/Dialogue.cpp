@@ -10,6 +10,10 @@
 #include "Engine/Components/Dialogue.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Fonts.hpp"
+#include "Engine/Components/RtlShaper.hpp"
+
+#include <hb-ft.h>
+#include <hb-ot.h>
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Entities/Font.hpp"
 #include "Support/Unicode.hpp"
@@ -23,10 +27,20 @@
 #include <sstream>
 #include <locale>
 #include <cmath>
+#include <map>
+#include <tuple>
 
 DialogueController dlgCtrl;
 
 namespace {
+void decodeDialogueText(const char *text, std::u16string &result, int length = -1) {
+	if (ons.script_language == ScriptLanguage::Persian) {
+		decodeUTF8Text(length < 0 ? std::string_view(text) : std::string_view(text, length), result);
+	} else {
+		decodeUTF8String(text, result, length);
+	}
+}
+
 int computeDialogueGlyphRenderAlpha(RenderBufferGlyph &glyph) {
 	if (!glyph.fadeStart.expired())
 		return 0;
@@ -56,7 +70,7 @@ int DialogueController::ownDeinit() {
 
 void DialogueController::setDialogueName(const char *buf) {
 	std::u16string name;
-	decodeUTF8String(buf, name);
+	decodeDialogueText(buf, name);
 	if (dialogueName != name) {
 		dialogueName = name;
 		nameLayouted = false;
@@ -346,7 +360,12 @@ int DialogueController::processDialogue() {
 			scriptState.useDialogue();
 
 			if (currentCommand == "@") {
-				ons.clickWait();
+				const bool completed = ons.clickWait();
+				if (ons.script_language == ScriptLanguage::Persian && completed) {
+					scriptState.disposeDialogue();
+					events.emplace();
+					break;
+				}
 				if (ons.textgosub_label)
 					res = ONScripter::RET_CONTINUE;
 			} else if (currentCommand == R"(\)") {
@@ -502,7 +521,7 @@ void DialogueController::layoutDialogue() {
 			// Found a text part
 			textPart.append(dataPartC + pos, prefixLength);
 			std::u16string resultStr;
-			decodeUTF8String(dataPartC + pos, resultStr, prefixLength);
+			decodeDialogueText(dataPartC + pos, resultStr, prefixLength);
 			//sendToLog(LogLevel::Info, "Part: %s\n", decodeUTF16String(resultStr).c_str());
 
 			//ons.printClock("rendering part");
@@ -533,12 +552,16 @@ void DialogueController::layoutDialogue() {
 	layoutLines(dialogueRenderState);
 	wndCtrl.updateTextboxExtension(false);
 
-	decodeUTF8String(dataPartC, dataPartUnicode);
+	decodeDialogueText(dataPartC, dataPartUnicode);
 	dialogueProcessingState.layoutDone = true;
 }
 
 // Responsible for centering lines and putting them at sensible y positions so they don't collide due to different fontsize (also including ruby)
 void DialogueController::layoutLines(TextRenderingState &state) {
+	const bool persian = state.persianFont.has_value();
+	if (persian)
+		layoutPersianText(state);
+
 	// Vertically position lines
 	float y{0}, previousDescender{0}, lineHeightMultiplier{0};
 	DialoguePiece *firstStatePiece{nullptr};
@@ -596,7 +619,7 @@ void DialogueController::layoutLines(TextRenderingState &state) {
 
 	// Horizontally position and scale lines
 	for (auto &line : state.lines) {
-		if (line.pieces.empty())
+		if (persian || line.pieces.empty())
 			continue;
 
 		DialoguePiece &frontPiece = *line.pieces.front();
@@ -643,6 +666,8 @@ void DialogueController::layoutLines(TextRenderingState &state) {
 		auto positionPiece = [&](DialoguePiece *piecePtr) {
 			DialoguePiece &piece = *piecePtr;
 			piece.position.x += line.position.x;
+			if (piece.rtlCursorX)
+				*piece.rtlCursorX += line.position.x;
 			if (line.horizontalResize != 1.0) {
 				piece.position.x -= frontX;
 				piece.position.x *= line.horizontalResize;
@@ -659,14 +684,32 @@ void DialogueController::layoutLines(TextRenderingState &state) {
 	}
 
 	// Set cursor positions
+	float2 precedingPen{0, 0};
+	if (persian) {
+		auto &font = *state.persianFont;
+		const auto wrapLimit = font.style().inlineOverrides.wrap_limit.get(font.style().wrap_limit);
+		const bool centered = font.style().inlineOverrides.is_centered.get(font.style().is_centered);
+		const float width = state.alignPersianToTextWidth ? 0 : std::max(0, wrapLimit);
+		precedingPen = {font.x() + width * (centered ? 0.5f : 1.0f),
+		                state.lines.empty() ? font.y() : state.lines.front().position.y};
+	}
 	for (auto &segment : state.segments) {
 		DialoguePiece *lastPiece{nullptr};
 		for (auto &run : segment.runs)
 			for (auto &piece : run.pieces) lastPiece = &piece;
+		if (!lastPiece && persian) {
+			// An invisible segment still advances the dialogue cursor to the current pen.
+			lastPiece = &segment.runs.front().pieces.emplace_back();
+			lastPiece->setPreFontInfo(*state.persianFont);
+			lastPiece->position.x = precedingPen.x;
+			lastPiece->position.y = precedingPen.y;
+			lastPiece->rtlCursorX = precedingPen.x;
+		}
 		if (!lastPiece)
 			continue;
-		segment.cursorPosition.x = lastPiece->position.x + lastPiece->position.w - (lastPiece->borderPadding * 2);
+		segment.cursorPosition.x = lastPiece->rtlCursorX.value_or(lastPiece->position.x + lastPiece->position.w - (lastPiece->borderPadding * 2));
 		segment.cursorPosition.y = lastPiece->position.y + lastPiece->baseline;
+		precedingPen = segment.cursorPosition;
 	}
 
 	if (&state == &dialogueRenderState || &state == &nameRenderState)
@@ -721,17 +764,18 @@ void DialogueController::getRenderingBounds(TextRenderingState &state, bool visi
 	state.bounds = max;
 }
 
-void DialogueController::renderToTarget(RenderTarget *dst, RenderRect *dstClip, char *buf, Fontinfo *f_info, bool paddingShift, int tightlyFit) {
+void DialogueController::renderToTarget(RenderTarget *dst, RenderRect *dstClip, char *buf, Fontinfo *f_info, bool paddingShift, int tightlyFit, bool alignPersianToTextWidth) {
 	std::u16string text;
-	decodeUTF8String(buf, text);
-	renderToTarget(dst, dstClip, text, f_info, paddingShift, tightlyFit);
+	decodeDialogueText(buf, text);
+	renderToTarget(dst, dstClip, text, f_info, paddingShift, tightlyFit, alignPersianToTextWidth);
 }
 
-void DialogueController::renderToTarget(RenderTarget *dst, RenderRect *dstClip, std::u16string &text, Fontinfo *f_info, bool paddingShift, int tightlyFit) {
+void DialogueController::renderToTarget(RenderTarget *dst, RenderRect *dstClip, std::u16string &text, Fontinfo *f_info, bool paddingShift, int tightlyFit, bool alignPersianToTextWidth) {
 	Fontinfo fi = f_info ? *f_info : ons.sentence_font;
 	while (fi.styleStack.size() > 1) fi.styleStack.pop();
 	TextRenderingState state;
 	state.shiftSpriteDrawByBorderPadding = paddingShift;
+	state.alignPersianToTextWidth        = alignPersianToTextWidth;
 	state.tightlyFit                     = tightlyFit;
 	if (dst) {
 		state.dst.target = dst;
@@ -756,11 +800,13 @@ void DialogueController::prepareForRendering(const char *buf, Fontinfo &f_info, 
 	w = h = 0; // Nothing by default
 	state.logicalSize = {0, 0};
 	std::u16string text;
-	decodeUTF8String(buf, text);
+	decodeDialogueText(buf, text);
 	//sendToLog(LogLevel::Info, "Rendering LSP to new image: %s\n", decodeUTF16String(resultStr).c_str());
 	while (f_info.styleStack.size() > 1) f_info.styleStack.pop();
 
 	layoutSegment(state, text, f_info);
+	if (state.persianFont)
+		layoutLines(state);
 	bool hasPieces{false};
 	for (auto &seg : state.segments) {
 		for (auto &run : seg.runs) {
@@ -775,7 +821,8 @@ void DialogueController::prepareForRendering(const char *buf, Fontinfo &f_info, 
 	if (!hasPieces)
 		return; // >D
 
-	layoutLines(state);
+	if (!state.persianFont)
+		layoutLines(state);
 	getRenderingBounds(state);
 
 	// Preserve script layout dimensions while including every pixel the renderer draws.
@@ -818,6 +865,15 @@ void DialogueController::prepareForRendering(const char *buf, Fontinfo &f_info, 
 }
 
 void DialogueController::layoutSegment(TextRenderingState &state, std::u16string text, Fontinfo &fi) {
+	if (ons.script_language == ScriptLanguage::Persian) {
+		if (!state.persianFont)
+			state.persianFont = fi;
+		auto &segment = state.segments.emplace_back();
+		segment.pendingPersianText = std::move(text);
+		if (!state.clickParts.empty())
+			state.clickParts.back().segments.push_back(&segment);
+		return;
+	}
 
 	// Could maybe do this in constructor but let's do it here..
 	if (state.lines.empty()) {
@@ -859,6 +915,204 @@ void DialogueController::layoutSegment(TextRenderingState &state, std::u16string
 	}
 }
 
+void DialogueController::layoutPersianText(TextRenderingState &state) {
+	Fontinfo working = *state.persianFont;
+	working.fontInfoChanged = false;
+
+	struct Source {
+		DialogueSegment *segment;
+		size_t style;
+	};
+	std::vector<Source> sources;
+	std::vector<RtlShaper::Character> paragraph;
+	std::vector<Fontinfo> styles{working};
+	Fontinfo::InlineOverrides overrides;
+	using ShapingFont = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
+	std::map<std::tuple<FT_Face, int, int>, ShapingFont> shapingFonts;
+	struct CompactLine {
+		float width;
+		float wrapLimit;
+		bool centered;
+	};
+	std::vector<CompactLine> compactLines;
+	float widestLine = 0;
+
+	auto shapingFont = [&](Fontinfo &info) {
+		FT_Face face = info.my_font()->face;
+		const auto &metrics = face->size->metrics;
+		const int xScale = FT_MulFix(face->units_per_EM, metrics.x_scale);
+		const int yScale = FT_MulFix(face->units_per_EM, metrics.y_scale);
+		auto key = std::tuple(face, xScale, yScale);
+		auto it = shapingFonts.find(key);
+		if (it == shapingFonts.end()) {
+			hb_face_t *hbFace = hb_ft_face_create_referenced(face);
+			ShapingFont font(hb_font_create(hbFace), hb_font_destroy);
+			hb_face_destroy(hbFace);
+			hb_ot_font_set_funcs(font.get());
+			hb_font_set_scale(font.get(), xScale, yScale);
+			it = shapingFonts.emplace(key, std::move(font)).first;
+		}
+		return it->second.get();
+	};
+
+	auto layoutParagraph = [&](DialogueSegment &emptyLineSegment) {
+		const auto &baseFont = sources.empty() ? working : styles[sources.front().style];
+		const auto &baseStyle = baseFont.style();
+		const float wrapLimit = overrides.wrap_limit.get(baseStyle.wrap_limit);
+		const bool fitted = overrides.is_fitted.get(baseStyle.is_fitted);
+		const bool centered = overrides.is_centered.get(baseStyle.is_centered);
+		for (const auto &shapedLine : RtlShaper(paragraph).wrap(wrapLimit, fitted)) {
+			auto &line = state.lines.emplace_back();
+			struct PositionedGlyph {
+				const RtlShaper::Glyph *glyph;
+				float x;
+			};
+			std::vector<PositionedGlyph> glyphs;
+			float width = 0;
+			for (const auto &glyph : shapedLine.glyphs) {
+				glyphs.push_back({&glyph, width});
+				width += glyph.advance;
+			}
+			std::stable_sort(glyphs.begin(), glyphs.end(), [](const auto &a, const auto &b) {
+				return a.glyph->cluster < b.glyph->cluster;
+			});
+
+			const float resize = fitted && wrapLimit > 0 && width > wrapLimit ? wrapLimit / width : 1;
+			const float lineWidth = width * resize;
+			const float origin = state.persianFont->x();
+			if (state.alignPersianToTextWidth) {
+				compactLines.push_back({lineWidth, wrapLimit, centered});
+				widestLine = std::max(widestLine, lineWidth);
+			} else if (wrapLimit > 0) {
+				line.position.x = (wrapLimit - lineWidth) * (centered ? 0.5f : 1.0f);
+			}
+
+			// A segment owns its glyphs for timing, even when their visual positions
+			// are interleaved with glyphs owned by the segments on either side.
+			for (size_t first = 0; first < glyphs.size() || (first == 0 && glyphs.empty());) {
+				const bool empty = glyphs.empty();
+				const auto source = empty ? Source{&emptyLineSegment, styles.size() - 1} : sources[glyphs[first].glyph->cluster];
+				size_t end = first;
+				auto &piece = source.segment->runs.front().pieces.emplace_back();
+				line.pieces.push_back(&piece);
+				piece.setPreFontInfo(styles[source.style]);
+				piece.borderPadding = piece.getPreFontInfo().borderPadding;
+				piece.horizontalResize = resize;
+
+				float left = empty ? 0 : glyphs[first].x;
+				float right = left;
+				float cursor = left;
+				size_t currentStyle = source.style;
+				auto &vertical = piece.verticalSize;
+				while (end < glyphs.size()) {
+					const auto &positioned = glyphs[end];
+					const auto &glyph = *positioned.glyph;
+					const auto &owner = sources[glyph.cluster];
+					if (owner.segment != source.segment)
+						break;
+					if (owner.style != currentStyle) {
+						piece.charRenderBuffer.emplace_back().applyNewFontinfoHere = true;
+						piece.setPostFontInfo(styles[owner.style]);
+						currentStyle = owner.style;
+					}
+
+					const auto *metrics = piece.getPostFontInfo().renderUnicodeGlyph(glyph.index, true, true);
+					const float inkX = positioned.x + glyph.xOffset;
+					left = std::min({left, positioned.x, inkX + metrics->minx});
+					right = std::max({right, positioned.x + glyph.advance, inkX + metrics->maxx});
+					vertical.usedSpaceAboveBaseline = std::max(vertical.usedSpaceAboveBaseline, metrics->maxy + glyph.yOffset);
+					vertical.usedSpaceBelowBaseline = std::max(vertical.usedSpaceBelowBaseline, -metrics->miny - glyph.yOffset);
+					vertical.maxAscend = std::max(vertical.maxAscend, metrics->faceAscender);
+					vertical.maxDescend = std::max(vertical.maxDescend, metrics->faceDescender);
+
+					auto &rendered = piece.charRenderBuffer.emplace_back();
+					const auto codepoint = paragraph[glyph.cluster].codepoint;
+					rendered.codepoint = codepoint <= 0xffff ? static_cast<char16_t>(codepoint) : u'\ufffd';
+					rendered.shapedGlyphIndex = glyph.index;
+					rendered.shapedCluster = glyph.cluster;
+					rendered.shapedX = inkX;
+					rendered.shapedY = glyph.yOffset;
+					// Use the outer edge of the whole last logical cluster.
+					const float edge = glyph.rtl ? positioned.x : positioned.x + glyph.advance;
+					if (end == first || glyphs[end - 1].glyph->cluster != glyph.cluster)
+						cursor = edge;
+					else
+						cursor = glyph.rtl ? std::min(cursor, edge) : std::max(cursor, edge);
+					++end;
+				}
+
+				for (auto &rendered : piece.charRenderBuffer) rendered.shapedX -= left;
+				const float above = state.tightlyFit & FIT_MODE::FIT_TOP ? vertical.usedSpaceAboveBaseline : vertical.maxAscend;
+				const float below = state.tightlyFit & FIT_MODE::FIT_BOTTOM ? vertical.usedSpaceBelowBaseline : vertical.maxDescend;
+				piece.baseline = above;
+				piece.position = {origin + left * resize, std::floor(piece.getPreFontInfo().y() - piece.baseline),
+				                  (right - left) * resize + piece.borderPadding * 2, above + below + piece.borderPadding * 2};
+				piece.rtlCursorX = origin + cursor * resize;
+				line.maxAscender = std::max(line.maxAscender, vertical.maxAscend);
+				line.maxDescender = std::max(line.maxDescender, vertical.maxDescend);
+				if (empty)
+					break;
+				first = end;
+			}
+		}
+		paragraph.clear();
+		sources.clear();
+		overrides = {};
+	};
+
+	DialogueSegment *lastSegment = nullptr;
+	bool endedWithNewline = false;
+	for (auto &segment : state.segments) {
+		lastSegment = &segment;
+		auto &text = segment.pendingPersianText;
+		while (!text.empty()) {
+			ons.processSpecialCharacters(text, working, overrides);
+			overrides |= working.style().inlineOverrides;
+			if (text.empty())
+				break;
+			if (working.fontInfoChanged) {
+				working.fontInfoChanged = false;
+				styles.push_back(working);
+			}
+
+			uint32_t cp = text.front();
+			size_t units = 1;
+			if (cp >= 0xd800 && cp <= 0xdbff && text.size() > 1 && text[1] >= 0xdc00 && text[1] <= 0xdfff) {
+				cp = 0x10000 + ((cp - 0xd800) << 10) + (text[1] - 0xdc00);
+				units = 2;
+			} else if (cp >= 0xd800 && cp <= 0xdfff) {
+				cp = 0xfffd;
+			}
+			text.erase(0, units);
+			endedWithNewline = cp == NewLine;
+			if (endedWithNewline) {
+				layoutParagraph(segment);
+				working.layoutData.last_printed_codepoint = 0;
+				continue;
+			}
+			if (cp == NoOp || cp == SoftHyphen)
+				continue;
+			if (cp == LinebreakableAsterisk)
+				cp = '*';
+			else if (cp == OpeningCurlyBrace)
+				cp = '{';
+			else if (cp == ClosingCurlyBrace)
+				cp = '}';
+			paragraph.push_back({cp, shapingFont(working), static_cast<float>(working.style().character_spacing), working.style().no_break});
+			working.layoutData.last_printed_codepoint = cp;
+			sources.push_back({&segment, styles.size() - 1});
+		}
+	}
+	if (!paragraph.empty() || (lastSegment && endedWithNewline))
+		layoutParagraph(*lastSegment);
+
+	for (size_t i = 0; i < compactLines.size(); ++i) {
+		const auto [width, wrapLimit, centered] = compactLines[i];
+		const float alignmentWidth = centered && wrapLimit > 0 ? wrapLimit : widestLine;
+		state.lines[i].position.x = (alignmentWidth - width) * (centered ? 0.5f : 1.0f);
+	}
+}
+
 void DialogueController::timeCurrentDialogueSegment() {
 	if (dialogueRenderState.segmentIndex == -1)
 		return;
@@ -873,6 +1127,8 @@ void DialogueController::timeCurrentDialogueSegment() {
 		int usedMs      = 0;
 		int rubiesTimed = 0;
 		for (auto &piece : run.pieces) {
+			std::optional<size_t> previousCluster;
+			int clusterStart = 0;
 			for (auto &glyph : piece.charRenderBuffer) {
 				if (glyph.renderRubyHere) {
 					// special char to indicate it's time to time ruby!
@@ -893,14 +1149,27 @@ void DialogueController::timeCurrentDialogueSegment() {
 					continue;
 				}
 
+				if (piece.rtlCursorX && previousCluster == glyph.shapedCluster) {
+					glyph.fadeStart.setCountdown(clusterStart);
+					glyph.fadeStop.setCountdown(clusterStart + fade);
+					glyph.fadeDuration = fade;
+					glyph.renderAlpha = computeDialogueGlyphRenderAlpha(glyph);
+					if (!glyph.fadeStop.expired())
+						seg.timedGlyphs.push_back(&glyph);
+					continue;
+				}
+				previousCluster = glyph.shapedCluster;
+
 				// crude hack to allow use of "..." instead of "…" and handle "?!" and other strange things
 				// would be better if we did this on some other basis than per-glyph
-				bool prevIsFinal = prevCodepoint == '.' || prevCodepoint == '?' || prevCodepoint == '!';
+				bool prevIsFinal = prevCodepoint == '.' || prevCodepoint == '?' || prevCodepoint == '!' ||
+				                   (ons.script_language == ScriptLanguage::Persian && prevCodepoint == u'\u061f');
 				if (prevIsFinal && glyph.codepoint != ' ') {
 					usedMs -= ons.getCharacterPostDisplayDelay(prevCodepoint, speed);
 					usedMs += ons.getCharacterPostDisplayDelay(prevCodepoint == '.' ? u'⅓' : '1', speed);
 				}
 				usedMs += ons.getCharacterPreDisplayDelay(glyph.codepoint, speed);
+				clusterStart = usedMs;
 				//sendToLog(LogLevel::Info, "Timing glyph %d at %d\n", glyph.codepoint, usedMs);
 				glyph.fadeStart.setCountdown(usedMs);
 				glyph.fadeStop.setCountdown(usedMs + fade);
@@ -1117,6 +1386,11 @@ void DialogueController::preparePieceRenderCommands(DialoguePiece &piece) {
 			Fontinfo &fontInfo             = *fiIterator;
 			const GlyphValues *layoutGlyph = r.gv;
 			const auto &style              = fontInfo.style();
+			const bool shaped              = piece.rtlCursorX.has_value();
+			const uint32_t glyphKey        = shaped ? r.shapedGlyphIndex : r.codepoint;
+			const float baseline           = piece.baseline - (shaped ? r.shapedY : 0);
+			if (shaped)
+				x = r.shapedX;
 
 			if (style.is_shadow) {
 				if (!shadowFont.has()) {
@@ -1125,33 +1399,35 @@ void DialogueController::preparePieceRenderCommands(DialoguePiece &piece) {
 					shadowStyle.color        = shadowStyle.shadow_color;
 					shadowStyle.border_color = shadowStyle.shadow_color;
 				}
-				const GlyphValues *shadowGlyph = shadowFont.get().renderUnicodeGlyph(r.codepoint);
+				const GlyphValues *shadowGlyph = shadowFont.get().renderUnicodeGlyph(glyphKey, false, shaped);
 				const float shadowX            = style.shadow_distance[0];
 				const float shadowY            = style.shadow_distance[1];
 				if (style.is_border) {
 					queueCommand(DialogueShadowBorder, glyphIndex, shadowGlyph,
 					             x + shadowGlyph->minx + shadowGlyph->border_bitmap_offset.x + shadowX,
-					             piece.baseline - shadowGlyph->maxy - shadowGlyph->border_bitmap_offset.y + shadowY,
+					             baseline - shadowGlyph->maxy - shadowGlyph->border_bitmap_offset.y + shadowY,
 					             true);
 				}
 				queueCommand(DialogueShadowGlyph, glyphIndex, shadowGlyph,
 				             x + shadowGlyph->minx + shadowX,
-				             piece.baseline - shadowGlyph->maxy + shadowY,
+				             baseline - shadowGlyph->maxy + shadowY,
 				             false);
 			}
 
-			const GlyphValues *glyph = r.renderableGlyph ? layoutGlyph : fontInfo.renderUnicodeGlyph(r.codepoint);
+			const GlyphValues *glyph = r.renderableGlyph ? layoutGlyph : fontInfo.renderUnicodeGlyph(glyphKey, false, shaped);
 			if (style.is_border) {
 				queueCommand(DialogueRegularBorder, glyphIndex, glyph,
 				             x + glyph->minx + glyph->border_bitmap_offset.x,
-				             piece.baseline - glyph->maxy - glyph->border_bitmap_offset.y,
+				             baseline - glyph->maxy - glyph->border_bitmap_offset.y,
 				             true);
 			}
 			queueCommand(DialogueRegularGlyph, glyphIndex, glyph,
 			             x + glyph->minx,
-			             piece.baseline - glyph->maxy,
+			             baseline - glyph->maxy,
 			             false);
 
+			if (shaped)
+				continue;
 			x += r.layoutData.prevCharIndex ? fontInfo.my_font()->kerning(r.layoutData.prevCharIndex, layoutGlyph->ftCharIndexCache) : 0;
 			x += fontInfo.style().character_spacing;
 			x += layoutGlyph->advance;

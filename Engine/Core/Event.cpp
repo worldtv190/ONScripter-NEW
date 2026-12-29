@@ -987,7 +987,7 @@ void ONScripter::drawFpsOverlay() {
 			style.font_size   = size;
 			style.line_height = size + 6;
 			dlgCtrl.renderToTarget(target, &clip, const_cast<char *>(text.c_str()), &font, false,
-			                       FIT_MODE::FIT_BOTH);
+			                       FIT_MODE::FIT_BOTH, /* alignPersianToTextWidth */ true);
 		};
 
 		drawLine(fps_overlay_text, detailed ? headlineY : 7, detailed ? headlineSize : 24);

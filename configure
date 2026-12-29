@@ -846,6 +846,7 @@ echo -n "Preparing build tree...   "
 SOURCES=(
   'Engine/Components/Async.cpp'
   'Engine/Components/Dialogue.cpp'
+  'Engine/Components/RtlShaper.cpp'
   'Engine/Components/DynamicProperty.cpp'
   'Engine/Components/Fonts.cpp'
   'Engine/Components/GlyphAtlas.cpp'
@@ -917,6 +918,7 @@ HEADERS=(
   'Engine/Components/Async.hpp'
   'Engine/Components/Base.hpp'
   'Engine/Components/Dialogue.hpp'
+  'Engine/Components/RtlShaper.hpp'
   'Engine/Components/DynamicProperty.hpp'
   'Engine/Components/Fonts.hpp'
   'Engine/Components/GlyphAtlas.hpp'
@@ -1120,7 +1122,7 @@ else
 	endif
 endif
 
-INCS = -I\$(PROJECT) -I\$(EXTLIB)/include \\
+INCS = -I\$(PROJECT) -I\$(EXTLIB)/include -I\$(EXTLIB)/include/harfbuzz -I\$(EXTLIB)/include/fribidi \\
 	$SDL_STACK_CFLAGS \\
 	\$(shell $FREETYPE_CONFIG --cflags)
 
@@ -1293,6 +1295,8 @@ include_directories("$(pathautofix "${PROJECT}")")
 include_directories("$(pathautofix "${BUILD_PATH}")")
 include_directories("$(pathautofix "${BUILD_PATH}")/Dependencies/onscrlib/include")
 include_directories("$(pathautofix "${BUILD_PATH}")/Dependencies/onscrlib/include/freetype2")
+include_directories("$(pathautofix "${BUILD_PATH}")/Dependencies/onscrlib/include/harfbuzz")
+include_directories("$(pathautofix "${BUILD_PATH}")/Dependencies/onscrlib/include/fribidi")
 
 set(CMAKE_C_FLAGS "\${CMAKE_C_FLAGS} $CSTD $CFLAGS $EXTRAOSCFLAGS")
 set(CMAKE_CXX_FLAGS "\${CMAKE_CXX_FLAGS} $CXXSTD $CFLAGS $EXTRAOSCFLAGS ")

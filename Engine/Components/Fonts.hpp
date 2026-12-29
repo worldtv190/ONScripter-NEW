@@ -85,8 +85,8 @@ public:
 	GlyphValues *renderGlyph(GlyphParams *key, SDL_Color fg, SDL_Color bg);
 	GlyphValues *measureGlyph(GlyphParams *key);
 
-	FT_GlyphSlot loadGlyph(uint32_t unicode, unsigned int &charIndex) {
-		charIndex = FT_Get_Char_Index(face, unicode);
+	FT_GlyphSlot loadGlyph(uint32_t unicode, unsigned int &charIndex, bool isGlyphIndex) {
+		charIndex = isGlyphIndex ? unicode : FT_Get_Char_Index(face, unicode);
 		err       = FT_Load_Glyph(face, charIndex,
                             FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING); // constant for now
 		//sendToLog(LogLevel::Error, "FT_Load_Glyph error = 0x%X\n",err);

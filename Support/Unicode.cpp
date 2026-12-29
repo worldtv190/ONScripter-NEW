@@ -9,30 +9,62 @@
 
 #include "Support/Unicode.hpp"
 
-int decodeUTF8Symbol(const char *inBuf, uint32_t &codepoint) {
-	int charpos    = 0;
-	codepoint      = 0;
+namespace {
+constexpr uint32_t replacementCharacter = 0xfffd;
+
+int decodeSymbol(const char *input, int limit, uint32_t &codepoint) {
+	codepoint = 0;
 	uint32_t state = 0;
-	while (decodeUTF8(&state, &codepoint, inBuf[charpos])) charpos++;
-	return charpos + 1;
+	for (int i = 0; limit < 0 || i < limit; ++i) {
+		const auto byte = static_cast<uint8_t>(input[i]);
+		if (byte == 0) {
+			codepoint = i == 0 ? 0 : replacementCharacter;
+			return i;
+		}
+		if (decodeUTF8(&state, &codepoint, byte) == 0)
+			return i + 1;
+		if (state == 1) {
+			codepoint = replacementCharacter;
+			// Leave a possible new character for the next call.
+			return i > 0 && (byte & 0xc0) != 0x80 ? i : i + 1;
+		}
+	}
+	codepoint = replacementCharacter;
+	return limit;
+}
+}
+
+int decodeUTF8Symbol(const char *inBuf, uint32_t &codepoint) {
+	const auto length = decodeSymbol(inBuf, -1, codepoint);
+	if (length == 0)
+		return 1; // Preserve the length of a NUL symbol.
+	return length;
 }
 
 template <typename T>
 inline void decodeUTF8StringInternal(const char *inBuf, T &outBuf, int endpos) {
-	int charpos        = 0;
-	uint32_t codepoint = 0;
-	uint32_t state     = 0;
-	while (true) {
-		codepoint = 0;
-		state     = 0;
-		while (decodeUTF8(&state, &codepoint, inBuf[charpos])) charpos++;
-		charpos++;
-
-		if (codepoint == 0 || endpos == charpos)
+	for (int pos = 0; (endpos < 0 || pos < endpos) && inBuf[pos];) {
+		uint32_t codepoint;
+		pos += decodeSymbol(inBuf + pos, endpos < 0 ? -1 : endpos - pos, codepoint);
+		// Preserve the legacy decoder's terminal byte boundary and narrowing.
+		if (pos == endpos)
 			break;
-
-		// We are actually returning characters as UTF-16 codes, shorten to two bytes
 		outBuf += static_cast<typename T::value_type>(codepoint);
+	}
+}
+
+void decodeUTF8Text(std::string_view input, std::u16string &outBuf) {
+	while (!input.empty() && input.front() != '\0') {
+		uint32_t codepoint;
+		const auto length = decodeSymbol(input.data(), static_cast<int>(input.size()), codepoint);
+		input.remove_prefix(length);
+		if (codepoint <= 0xffff) {
+			outBuf += static_cast<char16_t>(codepoint);
+		} else {
+			codepoint -= 0x10000;
+			outBuf += static_cast<char16_t>(0xd800 + (codepoint >> 10));
+			outBuf += static_cast<char16_t>(0xdc00 + (codepoint & 0x3ff));
+		}
 	}
 }
 

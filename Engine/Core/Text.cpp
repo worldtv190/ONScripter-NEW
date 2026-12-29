@@ -334,14 +334,17 @@ bool ONScripter::executeInlineTextCommand(std::string &command, std::string &par
 		return false;
 	};
 
-	auto processRight = [](std::string & /* command */, std::string & /* param */, Fontinfo & /* info */) {
-		//FIXME: implement
+	auto processRight = [this](std::string & /* command */, std::string & /* param */, Fontinfo &info) {
+		if (script_language == ScriptLanguage::Persian)
+			info.changeStyle().inlineOverrides.is_centered.set(false);
 		return false;
 	};
 
 	auto processAlignment = [](std::string & /* command */, std::string &param, Fontinfo &info) {
 		if (param[0] == 'c')
 			info.changeStyle().inlineOverrides.is_centered.set(true);
+		else if (param[0] == 'r' && ons.script_language == ScriptLanguage::Persian)
+			info.changeStyle().inlineOverrides.is_centered.set(false);
 		//TODO: support others?
 		return false;
 	};
@@ -955,6 +958,13 @@ int ONScripter::getCharacterPreDisplayDelay(char16_t /*codepoint*/, int /*speed*
 int ONScripter::getCharacterPostDisplayDelay(char16_t codepoint, int speed) {
 	int base             = 20;
 	uint32_t codepoint_u = codepoint;
+	if (script_language == ScriptLanguage::Persian) {
+		switch (codepoint) {
+			case 0x060c: codepoint = ','; break;
+			case 0x061b: codepoint = ';'; break;
+			case 0x061f: codepoint = '?'; break;
+		}
+	}
 	if (codepoint == u'⅓')
 		base = 13; // special character indicating the delay for a terminating punctuation which will be followed by another
 	else if (codepoint == ',')

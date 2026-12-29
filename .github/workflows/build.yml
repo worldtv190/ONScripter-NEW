@@ -58,7 +58,7 @@ jobs:
           key: ${{ steps.deps.outputs.cache-primary-key }}
       - name: Native regression tests
         run: |
-          cmake -S Tests -B DerivedData/tests -G Ninja
+          cmake -S Tests -B DerivedData/tests -G Ninja -DONS_REQUIRE_RTL_TESTS=ON
           cmake --build DerivedData/tests --parallel 2
           ctest --test-dir DerivedData/tests --output-on-failure
       - name: Package macOS app
@@ -116,7 +116,7 @@ jobs:
       - name: Native regression tests
         shell: msys2 {0}
         run: |
-          cmake -S Tests -B DerivedData/tests -G Ninja
+          cmake -S Tests -B DerivedData/tests -G Ninja -DONS_REQUIRE_RTL_TESTS=ON
           cmake --build DerivedData/tests
           ctest --test-dir DerivedData/tests --output-on-failure
       # The release's Windows download. The job already builds the engine
@@ -147,16 +147,17 @@ jobs:
       FUZZ_RUNS: ${{ github.event_name == 'schedule' && '100000' || '5000' }}
     steps:
       - uses: actions/checkout@v5
-      - name: Install Clang and Ninja
+      - name: Install sanitizer and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang ninja-build
+          sudo apt-get install --yes clang ninja-build libharfbuzz-dev libfribidi-dev
       - name: Configure sanitizer and fuzz targets
         env:
           CC: clang
           CXX: clang++
         run: >-
           cmake -S Tests -B DerivedData/tests-sanitize -G Ninja
+          -DONS_REQUIRE_RTL_TESTS=ON
           -DONS_ENABLE_SANITIZERS=ON
           -DONS_BUILD_FUZZERS=ON
       - name: Build

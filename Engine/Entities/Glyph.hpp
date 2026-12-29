@@ -35,6 +35,7 @@ struct GlyphParams {
 	bool is_border : 1 {false};
 	bool is_colored : 1 {false};
 	bool is_gradient : 1 {false};
+	bool is_glyph_index : 1 {false};
 };
 
 //Value params of our Font cache
@@ -77,6 +78,7 @@ struct GlyphParamsHash {
 
 		size_t seed = 0;
 		combine(seed, gp.unicode);
+		combine(seed, gp.is_glyph_index);
 		combine(seed, gp.font_number);
 		combine(seed, static_cast<size_t>(gp.preset_id));
 		combine(seed, static_cast<size_t>(gp.font_size));
@@ -105,6 +107,7 @@ struct GlyphParamsHash {
 struct GlyphParamsEqual {
 	bool operator()(const GlyphParams &left, const GlyphParams &right) const {
 		bool base_params_equal = (left.unicode == right.unicode &&
+		                          left.is_glyph_index == right.is_glyph_index &&
 		                          left.font_number == right.font_number &&
 		                          left.preset_id == right.preset_id &&
 		                          left.font_size == right.font_size &&

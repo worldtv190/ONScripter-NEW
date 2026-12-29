@@ -197,7 +197,7 @@ public:
 	}
 
 	GlyphParams getGlyphParams();
-	const GlyphValues *renderUnicodeGlyph(uint32_t codepoint, bool measure = false);
+	const GlyphValues *renderUnicodeGlyph(uint32_t codepoint, bool measure = false, bool isGlyphIndex = false);
 
 	uint32_t opening_single_quote{'\''};
 	uint32_t closing_single_quote{'\''};
